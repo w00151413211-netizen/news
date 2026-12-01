@@ -144,12 +144,9 @@ SECTIONS = [
     {"key": "intl",     "name": "国际要闻", "icon": "🌍",
      "sources": SOURCES_INTL,     "hot": HOT_WORDS_INTL,
      "groups": None, "quota": None, "limit": 20, "lang": "en"},
-    {"key": "korea",    "name": "韩国要闻", "icon": "🇰🇷",
-     "sources": SOURCES_KOREA,    "hot": HOT_WORDS_KOREA,
-     "groups": None, "quota": None, "limit": 20, "lang": "ko"},
 ]
 
-# 每天的条数按板块单独配（民航 20 / 美国 40 / 国际 20 / 韩国 20，见 SECTIONS 的 limit）。
+# 每天的条数按板块单独配（民航 20 / 美国 40 / 国际 20，见 SECTIONS 的 limit）。
 # 这里只保留一个「没写 limit 时的默认值」，给 select_unique 之类的兜底用。
 MAX_ITEMS      = 40
 
@@ -3166,16 +3163,17 @@ self.addEventListener('fetch', function(e) {
 # 因此设两个错开的「非整点」触发点：前一个被丢，后一个兜底；两个都跑到时，
 # 脚本里的 already_updated_today() 会让后跑的那个直接跳过，保证一天只更新一次。
 # 版本号写在文件首行，ensure_workflow() 靠它判断仓库里是不是旧版。
-WORKFLOW_YML = """# NEWS_WORKFLOW_VERSION: 4
-# 每天自动抓取新闻并更新网站（北京时间 07:00 左右，每天一次）。
-# 双触发点 + 当天幂等：任一被 GitHub 丢弃都能兜底，且绝不重复更新。
+WORKFLOW_YML = """# NEWS_WORKFLOW_VERSION: 5
+# 每天自动抓取新闻并更新网站（每天一次，双触发点 + 当天幂等）。
+# GitHub 免费版会把 schedule 延迟数小时执行，故把触发点提前到凌晨，
+# 让实际更新尽量落在早上；任一触发点被丢，另一个兜底，绝不重复更新。
 # 这个文件由 aggregate.py 自动维护，请勿手工改回旧版本。
 name: 每日民航新闻
 
 on:
   schedule:
-    - cron: "45 22 * * *"       # UTC 22:45 = 北京时间次日 06:45（避开整点）
-    - cron: "45 23 * * *"       # UTC 23:45 = 北京时间次日 07:45（前一点被丢时兜底）
+    - cron: "45 17 * * *"       # UTC 17:45 = 北京时间次日 01:45（提前量，抵消 GitHub 延迟）
+    - cron: "45 18 * * *"       # UTC 18:45 = 北京时间次日 02:45（前一点被丢时兜底）
   workflow_dispatch:
 
 permissions:
@@ -3241,15 +3239,15 @@ def ensure_workflow():
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 cur = f.read()
-        good = "NEWS_WORKFLOW_VERSION: 4" in cur
+        good = "NEWS_WORKFLOW_VERSION: 5" in cur
         if good:
-            log("工作流检查：已是正确版本（每天 06:45/07:45 双触发点，防 GitHub 丢任务）")
+            log("工作流检查：已是正确版本（凌晨双触发点，提前抵消 GitHub 延迟）")
             return
 
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
             f.write(WORKFLOW_YML)
-        log("！工作流是旧版，已自动写回正确版本（双触发点防丢任务）")
+        log("！工作流是旧版，已自动写回正确版本（凌晨双触发点，防丢+提前）")
 
         import subprocess
         for cmd in (["git", "add", path],
@@ -3817,10 +3815,19 @@ def main():
         with open("docs/index.html", "w", encoding="utf-8") as f:
             f.write(out)
         # 分板块保存原始数据（data.json 保持民航，向后兼容）
+        keep_names = set()
         for sec, items in sections_out:
             name = "data.json" if sec["key"] == "aviation" else f"{sec['key']}.json"
+            keep_names.add(name)
             with open(os.path.join("docs", name), "w", encoding="utf-8") as f:
                 json.dump(items, f, ensure_ascii=False, indent=2)
+        # 删掉已下线板块遗留的旧数据文件（如韩国板块的 korea.json），避免仓库里留垃圾
+        for fn in ("korea.json", "us.json", "intl.json"):
+            if fn not in keep_names:
+                try:
+                    os.remove(os.path.join("docs", fn))
+                except OSError:
+                    pass
         print(f"已生成 docs/index.html（{len(out)} 字符）")
 
     # 统计一下这轮的翻译成果，一起写进日志

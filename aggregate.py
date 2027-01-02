@@ -124,6 +124,57 @@ HOT_WORDS_KOREA = [
     "기소", "구속", "정상회담", "수출",
 ]
 
+# ---- 板块五：外刊（优质外媒的深度文章，覆盖政治/财经/科技/科学/文化/社会各方面）----
+# 选源原则：只挑免费能读全文的。The Atlantic / New Yorker / Economist / FT / HBR
+# 这类有硬付费墙，抓不到正文，页面上只会剩一句摘要（NYT 就是这么被停用的），所以不用。
+SOURCES_PRESS = [
+    # 政治 / 国际
+    ("Euractiv",            "https://www.euractiv.com/feed/",                        4),
+    ("Guardian 政治",       "https://www.theguardian.com/politics/rss",              4),
+    # 财经 / 商业
+    ("Fortune",             "https://fortune.com/feed/",                             5),
+    ("Guardian 商业",       "https://www.theguardian.com/business/rss",              5),
+    ("CNBC",                "https://www.cnbc.com/id/100003114/device/rss/rss.html", 4),
+    # 科技
+    ("MIT Tech Review",     "https://www.technologyreview.com/feed/",                5),
+    ("New Scientist",       "https://www.newscientist.com/feed/home",                4),
+    # 科学
+    ("Nature",              "https://www.nature.com/nature.rss",                     5),
+    ("Quanta",              "https://www.quantamagazine.org/feed/",                  5),
+    # 文化 / 艺术 / 思想
+    ("Guardian 文化",       "https://www.theguardian.com/culture/rss",               4),
+    ("Smithsonian",         "https://www.smithsonianmag.com/rss/latest_articles/",   4),
+    ("Aeon",                "https://aeon.co/feed.rss",                              4),
+    ("Variety",             "https://variety.com/feed/",                             3),
+    ("Rolling Stone",       "https://www.rollingstone.com/feed/",                    3),
+    ("Pitchfork",           "https://pitchfork.com/rss/news/",                       3),
+    # 社会 / 环境
+    ("Guardian 环境",       "https://www.theguardian.com/environment/rss",           4),
+    ("Inside Climate News", "https://insideclimatenews.org/feed/",                   4),
+]
+
+# 「涉及各个方面」靠分组配额保证：每个题材留保底席位，不会被热门题材（或单一媒体）挤光
+PRESS_GROUPS = {
+    "Euractiv": "world", "Guardian 政治": "world",
+    "Fortune": "econ", "Guardian 商业": "econ", "CNBC": "econ",
+    "MIT Tech Review": "tech", "New Scientist": "tech",
+    "Nature": "science", "Quanta": "science",
+    "Guardian 文化": "culture", "Smithsonian": "culture", "Aeon": "culture",
+    "Variety": "culture", "Rolling Stone": "culture", "Pitchfork": "culture",
+    "Guardian 环境": "society", "Inside Climate News": "society",
+}
+PRESS_QUOTA = {"world": (2, 4), "econ": (2, 4), "tech": (2, 4),
+               "science": (2, 4), "culture": (3, 6), "society": (2, 4),
+               "_max_per_source": 3}      # 同一家媒体最多占 3 席
+
+# 标题里出现这些词，说明是值得细读的深度/独家内容，适当提分
+HOT_WORDS_PRESS = [
+    "investigation", "exclusive", "analysis", "explainer", "interview",
+    "essay", "profile", "long read", "revealed", "breakthrough",
+    "discovery", "study finds", "crisis", "record", "war", "election",
+    "climate", "artificial intelligence", "space", "first",
+]
+
 # 原文语种 ↔ 界面上的称呼（韩语板块不该再显示「只看英文」）
 LANG_NAME = {"en": "英文", "ko": "韩文"}
 # 当前正在处理的板块用的是哪种原文；翻译接口按它来取 sl=
@@ -144,9 +195,13 @@ SECTIONS = [
     {"key": "intl",     "name": "国际要闻", "icon": "🌍",
      "sources": SOURCES_INTL,     "hot": HOT_WORDS_INTL,
      "groups": None, "quota": None, "limit": 20, "lang": "en"},
+    {"key": "press",    "name": "外刊", "icon": "📰",
+     "sources": SOURCES_PRESS,    "hot": HOT_WORDS_PRESS,
+     "groups": PRESS_GROUPS, "quota": PRESS_QUOTA,
+     "limit": 20, "lang": "en"},
 ]
 
-# 每天的条数按板块单独配（民航 20 / 美国 40 / 国际 20，见 SECTIONS 的 limit）。
+# 每天的条数按板块单独配（民航 20 / 美国 40 / 国际 20 / 外刊 20，见 SECTIONS 的 limit）。
 # 这里只保留一个「没写 limit 时的默认值」，给 select_unique 之类的兜底用。
 MAX_ITEMS      = 40
 
@@ -710,6 +765,14 @@ def select_unique(items, want=MAX_ITEMS, quota=None):
             dup1 += len(cl) - 1
         pooled.append(cl[0])
     print(f"  候选 {len(items)} 条，第一轮去重后剩 {len(pooled)} 个不同事件")
+
+    # 有题材配额时，先按最终配额把各组下限名额排到候选队列前面。
+    # 否则高分题材（例如文化、财经）会把前 want 条占满，
+    # 等到最后 apply_quota 想补下限，picked 里已经没有别的题材了。
+    if quota:
+        pre = apply_quota(pooled, quota, want)
+        pre_ids = {id(x) for x in pre}
+        pooled = pre + [x for x in pooled if id(x) not in pre_ids]
 
     picked, picked_words, dup2 = [], [], 0
     pos, round_no = 0, 0
@@ -2914,7 +2977,7 @@ def build_html(sections_out):
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#F6F7F9">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -2954,11 +3017,13 @@ body{{background:var(--bg);color:var(--text);
 .topbar .sub{{font-size:12px;color:var(--sub);margin-top:3px}}
 
 /* 板块切换（顶部，像新闻 App 那样） */
-.segtop{{display:flex;gap:4px;background:var(--sep);border-radius:11px;padding:3px}}
+.segtop{{display:flex;gap:4px;background:var(--sep);border-radius:11px;padding:3px;touch-action:pan-x}}
 .sectab{{
   flex:1;border:0;background:transparent;padding:9px 4px;border-radius:9px;
   font-family:inherit;font-size:14.5px;font-weight:600;color:var(--sub);
   transition:background .18s,color .18s;
+  touch-action:manipulation;              /* 禁双击缩放，点按立即响应 */
+  -webkit-tap-highlight-color:transparent;
 }}
 .sectab.on{{background:var(--card);color:var(--text);box-shadow:0 1px 4px rgba(0,0,0,.10)}}
 .listpane{{display:none}}
@@ -3822,7 +3887,7 @@ def main():
             with open(os.path.join("docs", name), "w", encoding="utf-8") as f:
                 json.dump(items, f, ensure_ascii=False, indent=2)
         # 删掉已下线板块遗留的旧数据文件（如韩国板块的 korea.json），避免仓库里留垃圾
-        for fn in ("korea.json", "us.json", "intl.json"):
+        for fn in ("korea.json", "us.json", "intl.json", "press.json"):
             if fn not in keep_names:
                 try:
                     os.remove(os.path.join("docs", fn))
